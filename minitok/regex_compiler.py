@@ -34,7 +34,7 @@ class RegexSyntaxError(ValueError):
 class _Node:
     """Suggested AST node. You may use your own representation."""
 
-    kind: str  # 'literal' | 'class' | 'union' | 'concat' | 'plus' | 'star'
+    kind: str  # 'literal' | 'class' | 'union' | 'concat' | 'plus'
     value: str = ""
     children: list["_Node"] | None = None
 
@@ -78,17 +78,14 @@ class _RegexParser:
         return items[0] if len(items) == 1 else _Node("concat", children=items)
 
     def _parse_repeat(self) -> _Node:
-        atom_node, was_grouped = self._parse_atom()
+        node = self._parse_atom()
         has_star = False
         while self.pos < len(self.pattern) and self.pattern[self.pos] == "*":
             self.pos += 1
             has_star = True
-        if not has_star:
-            return atom_node
-        kind = "star" if was_grouped else "plus"
-        return _Node(kind, children=[atom_node])
+        return _Node("plus", children=[node]) if has_star else node
 
-    def _parse_atom(self) -> tuple[_Node, bool]:
+    def _parse_atom(self) -> _Node:
         if self.pos >= len(self.pattern):
             raise RegexSyntaxError("Unexpected end of regular expression.")
 
@@ -101,7 +98,7 @@ class _RegexParser:
             if self.pos >= len(self.pattern) or self.pattern[self.pos] != ")":
                 raise RegexSyntaxError(f"Unclosed '(' starting at index {open_pos}.")
             self.pos += 1
-            return inner, True
+            return inner
 
         if ch in ")*":
             raise RegexSyntaxError(f"Unexpected operator {ch!r} at index {self.pos}.")
@@ -111,7 +108,7 @@ class _RegexParser:
                 raise RegexSyntaxError("Trailing backslash at end of regular expression.")
             escaped = self.pattern[self.pos + 1]
             self.pos += 2
-            return _Node("literal", value=escaped), False
+            return _Node("literal", value=escaped)
 
         if ch == "<":
             end = self.pos + 1
@@ -122,10 +119,10 @@ class _RegexParser:
                 if class_name not in _CHAR_CLASSES:
                     raise RegexSyntaxError(f"Unknown shorthand class <{class_name}>.")
                 self.pos = end + 1
-                return _Node("class", value=class_name), False
+                return _Node("class", value=class_name)
 
         self.pos += 1
-        return _Node("literal", value=ch), False
+        return _Node("literal", value=ch)
 
 
 class _ThompsonBuilder:
@@ -177,15 +174,13 @@ class _ThompsonBuilder:
                 self.add_edge(branch_accept, EPS, accept)
             return start, accept
 
-        if node.kind in ("plus", "star"):
+        if node.kind == "plus":
             assert node.children and len(node.children) == 1
             inner_start, inner_accept = self.compile_node(node.children[0])
             start, accept = self.new_state(), self.new_state()
             self.add_edge(start, EPS, inner_start)
             self.add_edge(inner_accept, EPS, inner_start)
             self.add_edge(inner_accept, EPS, accept)
-            if node.kind == "star":
-                self.add_edge(start, EPS, accept)
             return start, accept
 
         raise RegexSyntaxError(f"Unsupported AST node kind: {node.kind!r}")

@@ -188,9 +188,23 @@ def _is_word_char(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
 
 
+def _get_skip_classes(spec: object) -> set[str]:
+    if spec is None:
+        return set()
+    if hasattr(spec, "tokens"):
+        return {tc.name for tc in spec.tokens if getattr(tc, "skip", False)}
+    if isinstance(spec, (set, list, tuple)):
+        return {
+            item if isinstance(item, str) else item.name
+            for item in spec
+            if isinstance(item, str) or getattr(item, "skip", False)
+        }
+    return set()
+
+
 def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
     """Tokenize `text` by repeated maximal munch from the DFA start state."""
-    skip_classes = {tc.name for tc in spec.tokens if tc.skip}
+    skip_classes = _get_skip_classes(spec)
     tokens: list[Token] = []
     pos = 0
     n = len(text)
