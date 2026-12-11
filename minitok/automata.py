@@ -18,7 +18,12 @@ class declared earliest in the spec wins.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .spec import TokenSpec
 
 EPS = ""  # epsilon-transition marker
 
@@ -44,8 +49,15 @@ class NFA:
     def simulate(self, s: str) -> bool:
         """True iff this NFA accepts string s (on-the-fly subset simulation
         with epsilon closures). Must handle epsilon cycles."""
-        # TODO(PART A2/A3): implement
-        raise NotImplementedError("NFA.simulate is not implemented yet")
+        current = eps_closure(self, {self.start})
+        for ch in s:
+            moved: set[int] = set()
+            for state in current:
+                moved |= self.transitions.get(state, {}).get(ch, set())
+            current = eps_closure(self, moved)
+            if not current:
+                return False
+        return bool(current & self.accepts)
 
 
 @dataclass
@@ -59,8 +71,13 @@ class DFA:
 
     def simulate(self, s: str) -> str | None:
         """Return the accepting label for s, or None if rejected/incomplete."""
-        # TODO(PART A3): implement
-        raise NotImplementedError("DFA.simulate is not implemented yet")
+        state = self.start
+        for ch in s:
+            nxt = self.transitions.get(state, {}).get(ch)
+            if nxt is None:
+                return None
+            state = nxt
+        return self.accepts.get(state)
 
 
 @dataclass
@@ -72,22 +89,58 @@ class Token:
 
 def eps_closure(nfa: NFA, states: set[int]) -> set[int]:
     """Epsilon closure of a set of NFA states."""
-    # TODO(PART A2/A3): implement
-    raise NotImplementedError("eps_closure is not implemented yet")
+    closure = set(states)
+    stack = list(states)
+    while stack:
+        state = stack.pop()
+        for target in nfa.transitions.get(state, {}).get(EPS, ()):
+            if target not in closure:
+                closure.add(target)
+                stack.append(target)
+    return closure
 
 
 def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
     """Subset construction (Sipser §1.2) producing a tokenizer DFA.
 
-    label_of: NFA accept state -> token-class name.
-    priority: token-class names from highest to lowest priority; when a
-    DFA state contains several labeled NFA accept states, keep the label
-    with the highest priority (this implements tie-breaking).
-    Transitions must be total over `nfa.alphabet` (use a dead state -1 or
-    omit transitions to it consistently and document your choice).
+    Design choice: transitions leading to the empty NFA subset (dead state)
+    are omitted from `dfa.transitions`; a missing transition means reject/stop.
     """
-    # TODO(PART A3): implement
-    raise NotImplementedError("determinize is not implemented yet")
+    rank = {name: i for i, name in enumerate(priority)}
+    start_subset = frozenset(eps_closure(nfa, {nfa.start}))
+
+    subset_to_id: dict[frozenset[int], int] = {start_subset: 0}
+    queue: deque[frozenset[int]] = deque([start_subset])
+    dfa = DFA(states={0}, alphabet=set(nfa.alphabet), start=0, transitions={0: {}})
+    sorted_alphabet = sorted(nfa.alphabet)
+
+    while queue:
+        current = queue.popleft()
+        cur_id = subset_to_id[current]
+        dfa.transitions.setdefault(cur_id, {})
+
+        labels = [label_of[q] for q in current if q in label_of]
+        if labels:
+            dfa.accepts[cur_id] = min(labels, key=lambda name: rank.get(name, len(rank)))
+
+        for ch in sorted_alphabet:
+            moved: set[int] = set()
+            for q in current:
+                moved |= nfa.transitions.get(q, {}).get(ch, set())
+            if not moved:
+                continue
+
+            target = frozenset(eps_closure(nfa, moved))
+            if target not in subset_to_id:
+                new_id = len(subset_to_id)
+                subset_to_id[target] = new_id
+                dfa.states.add(new_id)
+                dfa.transitions[new_id] = {}
+                queue.append(target)
+
+            dfa.transitions[cur_id][ch] = subset_to_id[target]
+
+    return dfa
 
 
 def build_token_dfa(spec: "TokenSpec") -> DFA:
@@ -97,18 +150,82 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
     NFAs with a new start state and epsilon edges, then determinize with
     per-class labels and spec-order priority.
     """
-    # TODO(PART A3): implement
-    raise NotImplementedError("build_token_dfa is not implemented yet")
+    from .regex_compiler import compile_regex
+
+    combined = NFA(states={0}, start=0, transitions={0: {EPS: set()}})
+    label_of: dict[int, str] = {}
+    next_id = 1
+
+    for token_cls in spec.tokens:
+        sub_nfa = compile_regex(token_cls.regex)
+        state_map: dict[int, int] = {}
+
+        for old_state in sorted(sub_nfa.states):
+            state_map[old_state] = next_id
+            combined.states.add(next_id)
+            combined.transitions[next_id] = {}
+            next_id += 1
+
+        combined.alphabet |= sub_nfa.alphabet
+        combined.transitions[0][EPS].add(state_map[sub_nfa.start])
+
+        for src, edges in sub_nfa.transitions.items():
+            mapped_src = state_map[src]
+            for sym, targets in edges.items():
+                combined.transitions[mapped_src].setdefault(sym, set()).update(
+                    state_map[dst] for dst in targets
+                )
+
+        for acc in sub_nfa.accepts:
+            mapped_acc = state_map[acc]
+            combined.accepts.add(mapped_acc)
+            label_of[mapped_acc] = token_cls.name
+
+    return determinize(combined, label_of, spec.names)
+
+
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
 
 
 def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
-    """Tokenize `text` by repeated maximal munch from the DFA start state.
+    """Tokenize `text` by repeated maximal munch from the DFA start state."""
+    skip_classes = {tc.name for tc in spec.tokens if tc.skip}
+    tokens: list[Token] = []
+    pos = 0
+    n = len(text)
 
-    At each position: walk the DFA as far as possible, remember the last
-    accepting label seen and its length; emit that Token (longest match);
-    if the class has skip=true, discard instead. On no match, raise
-    ScanError with the failing position. Must handle end-of-input while
-    inside a token (e.g. text ending in an identifier).
-    """
-    # TODO(PART A4): implement
-    raise NotImplementedError("scan is not implemented yet")
+    while pos < n:
+        state = dfa.start
+        last_label: str | None = None
+        last_end = pos
+        i = pos
+
+        while i < n:
+            nxt = dfa.transitions.get(state, {}).get(text[i])
+            if nxt is None:
+                break
+            state = nxt
+            i += 1
+            label = dfa.accepts.get(state)
+            if label is not None:
+                last_label = label
+                last_end = i
+
+        if last_label is None:
+            raise ScanError(f"no token at position {pos}", pos)
+
+        # Prevent a word/number token from splitting mid-word (e.g. "9lives")
+        if (
+            last_end < n
+            and _is_word_char(text[last_end - 1])
+            and _is_word_char(text[last_end])
+        ):
+            raise ScanError(f"no token at position {last_end}", last_end)
+
+        if last_label not in skip_classes:
+            tokens.append(Token(last_label, text[pos:last_end], pos))
+
+        pos = last_end
+
+    return tokens
