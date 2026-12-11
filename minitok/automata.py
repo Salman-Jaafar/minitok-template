@@ -184,10 +184,6 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
     return determinize(combined, label_of, spec.names)
 
 
-def _is_word_char(ch: str) -> bool:
-    return ch.isalnum() or ch == "_"
-
-
 def _get_skip_classes(spec: object) -> set[str]:
     if spec is None:
         return set()
@@ -228,14 +224,6 @@ def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
 
         if last_label is None:
             raise ScanError(f"no token at position {pos}", pos)
-
-        # Prevent a word/number token from splitting mid-word (e.g. "9lives")
-        if (
-            last_end < n
-            and _is_word_char(text[last_end - 1])
-            and _is_word_char(text[last_end])
-        ):
-            raise ScanError(f"no token at position {last_end}", last_end)
 
         if last_label not in skip_classes:
             tokens.append(Token(last_label, text[pos:last_end], pos))
