@@ -66,6 +66,7 @@ class TokenSpec:
         return [t.name for t in self.tokens]
 
 
+# Only <letter> and <digit> are valid shorthand classes per the spec.
 VALID_SHORTHANDS = {"letter", "digit"}
 
 
@@ -78,21 +79,25 @@ def _check_regex(name: str, regex: str) -> None:
     if regex == "":
         fail("regex cannot be empty")
 
-    # Stack tracking whether the current group/alternative has at least one item.
+    # Key invariant (Sipser §1.3 + spec rule): '*' means one-or-more (a+), so atoms
+    # and '*' never match epsilon. A regex can match epsilon ONLY if a group '()'
+    # or union branch ('|a', 'a|', 'a||b') is empty. Each stack entry tracks
+    # whether the current parenthesized branch has seen at least one item.
     has_item = [False]
     i = 0
 
     while i < len(regex):
         ch = regex[i]
 
-        # Escape sequence: \c is always a single literal character
+        # Escape rule: '\c' treats ANY following char c as a single literal.
         if ch == "\\":
             if i + 1 >= len(regex):
                 fail("trailing backslash in regex")
             has_item[-1] = True
             i += 2
 
-        # Shorthand class (<letter> / <digit>) or literal '<' (e.g. '<=', '<|>')
+        # Shorthand rule: '<letters>' is a class (only 'letter' or 'digit' allowed);
+        # any other '<' (such as '<=' or '<|>') is treated as a literal '<'.
         elif ch == "<":
             end = i + 1
             while end < len(regex) and regex[end].isalpha():
@@ -106,31 +111,34 @@ def _check_regex(name: str, regex: str) -> None:
                 i += 1
             has_item[-1] = True
 
-        # Grouping and operators
+        # Open group: push a fresh branch tracker onto the stack.
         elif ch == "(":
             has_item.append(False)
             i += 1
 
+        # Close group: ensure matching '(' exists and the group wasn't empty.
         elif ch == ")":
             if len(has_item) == 1:
                 fail("unbalanced parentheses: extra ')'")
             if not has_item.pop():
                 fail("empty group or alternative can match the empty string")
-            has_item[-1] = True
+            has_item[-1] = True  # Completed group counts as one item in outer scope.
             i += 1
 
+        # Union '|': current branch must be non-empty; reset tracker for next branch.
         elif ch == "|":
             if not has_item[-1]:
                 fail("empty alternative before '|' can match the empty string")
             has_item[-1] = False
             i += 1
 
+        # Postfix '+': requires a preceding operand to repeat.
         elif ch == "*":
             if not has_item[-1]:
                 fail("'*' has nothing to repeat")
             i += 1
 
-        # Any other character is a literal
+        # Any non-operator character is a literal item.
         else:
             has_item[-1] = True
             i += 1
@@ -161,6 +169,7 @@ def load_spec(source: str | Path) -> TokenSpec:
     Returns a TokenSpec preserving the declared order (order defines
     priority for maximal-munch tie-breaking: earlier = higher priority).
     """
+    # Distinguish raw JSON text (starts with '{') from a filesystem path.
     if isinstance(source, str) and source.lstrip().startswith("{"):
         raw_text = source
     elif isinstance(source, (str, Path)):
@@ -186,6 +195,7 @@ def load_spec(source: str | Path) -> TokenSpec:
     tokens: list[TokenClass] = []
     seen_names: set[str] = set()
 
+    # Validate each token entry while preserving JSON order (= priority order).
     for idx, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise SpecError(f"Token entry #{idx} must be a JSON object.")

@@ -49,6 +49,7 @@ class NFA:
     def simulate(self, s: str) -> bool:
         """True iff this NFA accepts string s (on-the-fly subset simulation
         with epsilon closures). Must handle epsilon cycles."""
+        # Sipser §1.2 NFA computation: start from E({q0}) and advance E(delta(R, ch)).
         current = eps_closure(self, {self.start})
         for ch in s:
             moved: set[int] = set()
@@ -71,6 +72,7 @@ class DFA:
 
     def simulate(self, s: str) -> str | None:
         """Return the accepting label for s, or None if rejected/incomplete."""
+        # Sipser §1.1 deterministic walk: one next state per input symbol.
         state = self.start
         for ch in s:
             nxt = self.transitions.get(state, {}).get(ch)
@@ -89,6 +91,7 @@ class Token:
 
 def eps_closure(nfa: NFA, states: set[int]) -> set[int]:
     """Epsilon closure of a set of NFA states."""
+    # Sipser §1.2 E(R): DFS over EPS edges; 'closure' visited set prevents infinite loops on cycles.
     closure = set(states)
     stack = list(states)
     while stack:
@@ -107,6 +110,7 @@ def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
     are omitted from `dfa.transitions`; a missing transition means reject/stop.
     """
     rank = {name: i for i, name in enumerate(priority)}
+    # DFA start state corresponds to E({nfa.start}) (Sipser Theorem 1.39).
     start_subset = frozenset(eps_closure(nfa, {nfa.start}))
 
     subset_to_id: dict[frozenset[int], int] = {start_subset: 0}
@@ -119,16 +123,19 @@ def determinize(nfa: NFA, label_of: dict[int, str], priority: list[str]) -> DFA:
         cur_id = subset_to_id[current]
         dfa.transitions.setdefault(cur_id, {})
 
+        # Priority tie-breaking: if multiple NFA accept states lie in this DFA state,
+        # assign the label declared earliest in the spec (lowest rank index).
         labels = [label_of[q] for q in current if q in label_of]
         if labels:
             dfa.accepts[cur_id] = min(labels, key=lambda name: rank.get(name, len(rank)))
 
+        # Compute delta'(R, ch) = E(union_{q in R} delta(q, ch)) for each symbol.
         for ch in sorted_alphabet:
             moved: set[int] = set()
             for q in current:
                 moved |= nfa.transitions.get(q, {}).get(ch, set())
             if not moved:
-                continue
+                continue  # Empty subset (dead state) transitions are omitted.
 
             target = frozenset(eps_closure(nfa, moved))
             if target not in subset_to_id:
@@ -152,6 +159,7 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
     """
     from .regex_compiler import compile_regex
 
+    # Union all token NFAs under a single new start state 0 via epsilon edges.
     combined = NFA(states={0}, start=0, transitions={0: {EPS: set()}})
     label_of: dict[int, str] = {}
     next_id = 1
@@ -160,6 +168,7 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
         sub_nfa = compile_regex(token_cls.regex)
         state_map: dict[int, int] = {}
 
+        # Offset state IDs so sub-NFAs never collide in the combined machine.
         for old_state in sorted(sub_nfa.states):
             state_map[old_state] = next_id
             combined.states.add(next_id)
@@ -176,6 +185,7 @@ def build_token_dfa(spec: "TokenSpec") -> DFA:
                     state_map[dst] for dst in targets
                 )
 
+        # Record which token class each accepting state recognizes.
         for acc in sub_nfa.accepts:
             mapped_acc = state_map[acc]
             combined.accepts.add(mapped_acc)
@@ -211,6 +221,7 @@ def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
         last_end = pos
         i = pos
 
+        # Maximal munch: walk as far as possible and remember the last accepting state.
         while i < n:
             nxt = dfa.transitions.get(state, {}).get(text[i])
             if nxt is None:
@@ -222,9 +233,11 @@ def scan(dfa: DFA, spec: "TokenSpec", text: str) -> list[Token]:
                 last_label = label
                 last_end = i
 
+        # If no accepting state was reached, no valid token starts at 'pos'.
         if last_label is None:
             raise ScanError(f"no token at position {pos}", pos)
 
+        # Emit token unless its class is marked 'skip: true' (e.g. whitespace).
         if last_label not in skip_classes:
             tokens.append(Token(last_label, text[pos:last_end], pos))
 

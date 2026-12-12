@@ -39,6 +39,7 @@ class _Node:
     children: list["_Node"] | None = None
 
 
+# Character expansions for the built-in shorthand classes.
 _CHAR_CLASSES: dict[str, str] = {
     "letter": string.ascii_letters,  # a-z, A-Z
     "digit": string.digits,          # 0-9
@@ -46,7 +47,7 @@ _CHAR_CLASSES: dict[str, str] = {
 
 
 class _RegexParser:
-    """Recursive-descent parser enforcing precedence: * > concatenation > |."""
+    """Recursive-descent parser enforcing Sipser §1.3 precedence: * > concat > |."""
 
     def __init__(self, pattern: str) -> None:
         if not isinstance(pattern, str) or pattern == "":
@@ -56,6 +57,7 @@ class _RegexParser:
 
     def parse(self) -> _Node:
         root = self._parse_union()
+        # Ensure the entire string was consumed (catches stray closing ')').
         if self.pos < len(self.pattern):
             raise RegexSyntaxError(
                 f"Unexpected character {self.pattern[self.pos]!r} at index {self.pos}."
@@ -63,6 +65,7 @@ class _RegexParser:
         return root
 
     def _parse_union(self) -> _Node:
+        # Lowest precedence: union ('|') splits expressions into alternative branches.
         branches = [self._parse_concat()]
         while self.pos < len(self.pattern) and self.pattern[self.pos] == "|":
             self.pos += 1
@@ -70,6 +73,7 @@ class _RegexParser:
         return branches[0] if len(branches) == 1 else _Node("union", children=branches)
 
     def _parse_concat(self) -> _Node:
+        # Middle precedence: adjacent items concatenate until '|', ')', or EOF.
         items: list[_Node] = []
         while self.pos < len(self.pattern) and self.pattern[self.pos] not in "|)":
             items.append(self._parse_repeat())
@@ -78,6 +82,7 @@ class _RegexParser:
         return items[0] if len(items) == 1 else _Node("concat", children=items)
 
     def _parse_repeat(self) -> _Node:
+        # Highest precedence: postfix '*' binds tightly to a single atom (one-or-more).
         node = self._parse_atom()
         has_star = False
         while self.pos < len(self.pattern) and self.pattern[self.pos] == "*":
@@ -91,6 +96,7 @@ class _RegexParser:
 
         ch = self.pattern[self.pos]
 
+        # Parenthesized sub-expression overrides operator precedence.
         if ch == "(":
             open_pos = self.pos
             self.pos += 1
@@ -103,6 +109,7 @@ class _RegexParser:
         if ch in ")*":
             raise RegexSyntaxError(f"Unexpected operator {ch!r} at index {self.pos}.")
 
+        # Escaped character: '\c' produces a literal node for character c.
         if ch == "\\":
             if self.pos + 1 >= len(self.pattern):
                 raise RegexSyntaxError("Trailing backslash at end of regular expression.")
@@ -110,6 +117,7 @@ class _RegexParser:
             self.pos += 2
             return _Node("literal", value=escaped)
 
+        # Shorthand class '<letter>' or '<digit>'; non-class '<' falls through as literal.
         if ch == "<":
             end = self.pos + 1
             while end < len(self.pattern) and self.pattern[end].isalpha():
@@ -126,7 +134,8 @@ class _RegexParser:
 
 
 class _ThompsonBuilder:
-    """Builds single-start, single-accept NFA fragments from AST nodes."""
+    """Inductive Thompson construction (Sipser §1.3, Theorem 1.54):
+    every AST node compiles to an NFA fragment with 1 start and 1 accept state."""
 
     def __init__(self) -> None:
         self.num_states = 0
@@ -141,21 +150,25 @@ class _ThompsonBuilder:
 
     def add_edge(self, src: int, symbol: str, dst: int) -> None:
         self.transitions[src].setdefault(symbol, set()).add(dst)
+        # Alphabet Sigma excludes epsilon transitions (Sipser §1.2).
         if symbol != EPS:
             self.alphabet.add(symbol)
 
     def compile_node(self, node: _Node) -> tuple[int, int]:
+        # Base case 1 (literal): start --value--> accept
         if node.kind == "literal":
             start, accept = self.new_state(), self.new_state()
             self.add_edge(start, node.value, accept)
             return start, accept
 
+        # Base case 2 (class): start --ch--> accept for every char in class
         if node.kind == "class":
             start, accept = self.new_state(), self.new_state()
             for ch in _CHAR_CLASSES[node.value]:
                 self.add_edge(start, ch, accept)
             return start, accept
 
+        # Inductive concatenation (Sipser §1.3): link prev_accept --eps--> next_start
         if node.kind == "concat":
             assert node.children
             first_start, prev_accept = self.compile_node(node.children[0])
@@ -165,6 +178,7 @@ class _ThompsonBuilder:
                 prev_accept = next_accept
             return first_start, prev_accept
 
+        # Inductive union (Sipser §1.3): new start/accept wired to all branches via eps
         if node.kind == "union":
             assert node.children
             start, accept = self.new_state(), self.new_state()
@@ -174,6 +188,8 @@ class _ThompsonBuilder:
                 self.add_edge(branch_accept, EPS, accept)
             return start, accept
 
+        # One-or-more repetition (R+ = R R*): loops inner_accept --eps--> inner_start
+        # with NO bypass edge from start to accept so empty string is rejected.
         if node.kind == "plus":
             assert node.children and len(node.children) == 1
             inner_start, inner_accept = self.compile_node(node.children[0])
