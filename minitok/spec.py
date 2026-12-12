@@ -132,7 +132,7 @@ def _check_regex(name: str, regex: str) -> None:
             has_item[-1] = False
             i += 1
 
-        # Postfix '+': requires a preceding operand to repeat.
+        # Postfix '*': requires a preceding operand to repeat.
         elif ch == "*":
             if not has_item[-1]:
                 fail("'*' has nothing to repeat")

@@ -21,7 +21,6 @@ Design guidance:
 from __future__ import annotations
 
 import string
-from dataclasses import dataclass
 
 from .automata import EPS, NFA
 
@@ -30,197 +29,187 @@ class RegexSyntaxError(ValueError):
     """Raised for malformed regular expressions."""
 
 
-@dataclass
-class _Node:
-    """Suggested AST node. You may use your own representation."""
-
-    kind: str  # 'literal' | 'class' | 'union' | 'concat' | 'plus'
-    value: str = ""
-    children: list["_Node"] | None = None
-
-
-# Character expansions for the built-in shorthand classes.
-_CHAR_CLASSES: dict[str, str] = {
+# Character expansions for built-in shorthand classes.
+_SHORTHAND_CHARS: dict[str, str] = {
     "letter": string.ascii_letters,  # a-z, A-Z
     "digit": string.digits,          # 0-9
 }
 
+# Operator precedence table (Sipser §1.3): '*' > concatenation > '|'.
+_PRECEDENCE: dict[str, int] = {
+    "|": 1,
+    "CONCAT": 2,
+    "*": 3,
+}
 
-class _RegexParser:
-    """Recursive-descent parser enforcing Sipser §1.3 precedence: * > concat > |."""
 
-    def __init__(self, pattern: str) -> None:
-        if not isinstance(pattern, str) or pattern == "":
-            raise RegexSyntaxError("Regular expression must be a non-empty string.")
-        self.pattern = pattern
-        self.pos = 0
+def _scan_tokens(regex: str) -> list[tuple[str, str]]:
+    """Convert raw regex text into (kind, value) tokens."""
+    if not isinstance(regex, str) or regex == "":
+        raise RegexSyntaxError("Regular expression must be a non-empty string.")
 
-    def parse(self) -> _Node:
-        root = self._parse_union()
-        # Ensure the entire string was consumed (catches stray closing ')').
-        if self.pos < len(self.pattern):
-            raise RegexSyntaxError(
-                f"Unexpected character {self.pattern[self.pos]!r} at index {self.pos}."
-            )
-        return root
+    raw_tokens: list[tuple[str, str]] = []
+    idx = 0
+    length = len(regex)
 
-    def _parse_union(self) -> _Node:
-        # Lowest precedence: union ('|') splits expressions into alternative branches.
-        branches = [self._parse_concat()]
-        while self.pos < len(self.pattern) and self.pattern[self.pos] == "|":
-            self.pos += 1
-            branches.append(self._parse_concat())
-        return branches[0] if len(branches) == 1 else _Node("union", children=branches)
+    while idx < length:
+        ch = regex[idx]
 
-    def _parse_concat(self) -> _Node:
-        # Middle precedence: adjacent items concatenate until '|', ')', or EOF.
-        items: list[_Node] = []
-        while self.pos < len(self.pattern) and self.pattern[self.pos] not in "|)":
-            items.append(self._parse_repeat())
-        if not items:
-            raise RegexSyntaxError(f"Empty expression at index {self.pos}.")
-        return items[0] if len(items) == 1 else _Node("concat", children=items)
-
-    def _parse_repeat(self) -> _Node:
-        # Highest precedence: postfix '*' binds tightly to a single atom (one-or-more).
-        node = self._parse_atom()
-        has_star = False
-        while self.pos < len(self.pattern) and self.pattern[self.pos] == "*":
-            self.pos += 1
-            has_star = True
-        return _Node("plus", children=[node]) if has_star else node
-
-    def _parse_atom(self) -> _Node:
-        if self.pos >= len(self.pattern):
-            raise RegexSyntaxError("Unexpected end of regular expression.")
-
-        ch = self.pattern[self.pos]
-
-        # Parenthesized sub-expression overrides operator precedence.
-        if ch == "(":
-            open_pos = self.pos
-            self.pos += 1
-            inner = self._parse_union()
-            if self.pos >= len(self.pattern) or self.pattern[self.pos] != ")":
-                raise RegexSyntaxError(f"Unclosed '(' starting at index {open_pos}.")
-            self.pos += 1
-            return inner
-
-        if ch in ")*":
-            raise RegexSyntaxError(f"Unexpected operator {ch!r} at index {self.pos}.")
-
-        # Escaped character: '\c' produces a literal node for character c.
+        # Escaped literal '\c'
         if ch == "\\":
-            if self.pos + 1 >= len(self.pattern):
-                raise RegexSyntaxError("Trailing backslash at end of regular expression.")
-            escaped = self.pattern[self.pos + 1]
-            self.pos += 2
-            return _Node("literal", value=escaped)
+            if idx + 1 >= length:
+                raise RegexSyntaxError("Trailing backslash at end of regex.")
+            raw_tokens.append(("LIT", regex[idx + 1]))
+            idx += 2
 
-        # Shorthand class '<letter>' or '<digit>'; non-class '<' falls through as literal.
-        if ch == "<":
-            end = self.pos + 1
-            while end < len(self.pattern) and self.pattern[end].isalpha():
-                end += 1
-            if end > self.pos + 1 and end < len(self.pattern) and self.pattern[end] == ">":
-                class_name = self.pattern[self.pos + 1 : end]
-                if class_name not in _CHAR_CLASSES:
-                    raise RegexSyntaxError(f"Unknown shorthand class <{class_name}>.")
-                self.pos = end + 1
-                return _Node("class", value=class_name)
+        # Shorthand class '<letter>' / '<digit>' vs. literal '<' (e.g. '<=', '<|>')
+        elif ch == "<":
+            close = idx + 1
+            while close < length and regex[close].isalpha():
+                close += 1
+            if close > idx + 1 and close < length and regex[close] == ">":
+                cls_name = regex[idx + 1 : close]
+                if cls_name not in _SHORTHAND_CHARS:
+                    raise RegexSyntaxError(f"Unknown shorthand class <{cls_name}>.")
+                raw_tokens.append(("CLASS", cls_name))
+                idx = close + 1
+            else:
+                raw_tokens.append(("LIT", "<"))
+                idx += 1
 
-        self.pos += 1
-        return _Node("literal", value=ch)
+        elif ch in ("|", "*", "(", ")"):
+            raw_tokens.append((ch, ch))
+            idx += 1
 
+        else:
+            raw_tokens.append(("LIT", ch))
+            idx += 1
 
-class _ThompsonBuilder:
-    """Inductive Thompson construction (Sipser §1.3, Theorem 1.54):
-    every AST node compiles to an NFA fragment with 1 start and 1 accept state."""
-
-    def __init__(self) -> None:
-        self.num_states = 0
-        self.alphabet: set[str] = set()
-        self.transitions: dict[int, dict[str, set[int]]] = {}
-
-    def new_state(self) -> int:
-        state_id = self.num_states
-        self.num_states += 1
-        self.transitions[state_id] = {}
-        return state_id
-
-    def add_edge(self, src: int, symbol: str, dst: int) -> None:
-        self.transitions[src].setdefault(symbol, set()).add(dst)
-        # Alphabet Sigma excludes epsilon transitions (Sipser §1.2).
-        if symbol != EPS:
-            self.alphabet.add(symbol)
-
-    def compile_node(self, node: _Node) -> tuple[int, int]:
-        # Base case 1 (literal): start --value--> accept
-        if node.kind == "literal":
-            start, accept = self.new_state(), self.new_state()
-            self.add_edge(start, node.value, accept)
-            return start, accept
-
-        # Base case 2 (class): start --ch--> accept for every char in class
-        if node.kind == "class":
-            start, accept = self.new_state(), self.new_state()
-            for ch in _CHAR_CLASSES[node.value]:
-                self.add_edge(start, ch, accept)
-            return start, accept
-
-        # Inductive concatenation (Sipser §1.3): link prev_accept --eps--> next_start
-        if node.kind == "concat":
-            assert node.children
-            first_start, prev_accept = self.compile_node(node.children[0])
-            for child in node.children[1:]:
-                next_start, next_accept = self.compile_node(child)
-                self.add_edge(prev_accept, EPS, next_start)
-                prev_accept = next_accept
-            return first_start, prev_accept
-
-        # Inductive union (Sipser §1.3): new start/accept wired to all branches via eps
-        if node.kind == "union":
-            assert node.children
-            start, accept = self.new_state(), self.new_state()
-            for child in node.children:
-                branch_start, branch_accept = self.compile_node(child)
-                self.add_edge(start, EPS, branch_start)
-                self.add_edge(branch_accept, EPS, accept)
-            return start, accept
-
-        # One-or-more repetition (R+ = R R*): loops inner_accept --eps--> inner_start
-        # with NO bypass edge from start to accept so empty string is rejected.
-        if node.kind == "plus":
-            assert node.children and len(node.children) == 1
-            inner_start, inner_accept = self.compile_node(node.children[0])
-            start, accept = self.new_state(), self.new_state()
-            self.add_edge(start, EPS, inner_start)
-            self.add_edge(inner_accept, EPS, inner_start)
-            self.add_edge(inner_accept, EPS, accept)
-            return start, accept
-
-        raise RegexSyntaxError(f"Unsupported AST node kind: {node.kind!r}")
+    return raw_tokens
 
 
-def parse(regex: str) -> _Node:
-    """Parse a regex string into an AST. Raise RegexSyntaxError on bad input."""
-    return _RegexParser(regex).parse()
+def _insert_explicit_concat(tokens: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Validate adjacency rules and insert explicit 'CONCAT' operators."""
+    with_concat: list[tuple[str, str]] = []
+    prev_kind: str | None = None
+
+    for kind, val in tokens:
+        if prev_kind is None:
+            if kind in ("|", "*", ")"):
+                raise RegexSyntaxError(f"Unexpected operator {val!r} at start of regex.")
+        else:
+            if prev_kind in ("(", "|") and kind in ("|", "*", ")"):
+                raise RegexSyntaxError(f"Empty sub-expression before {val!r}.")
+            # Implicit concatenation occurs between an operand-ender and operand-starter.
+            if prev_kind in ("LIT", "CLASS", ")", "*") and kind in ("LIT", "CLASS", "("):
+                with_concat.append(("CONCAT", ""))
+
+        with_concat.append((kind, val))
+        prev_kind = kind
+
+    if prev_kind in ("(", "|"):
+        raise RegexSyntaxError("Incomplete regular expression at end of input.")
+
+    return with_concat
+
+
+def parse(regex: str) -> list[tuple[str, str]]:
+    """Convert `regex` to validated postfix (RPN) tokens via Shunting-Yard."""
+    infix = _insert_explicit_concat(_scan_tokens(regex))
+    output: list[tuple[str, str]] = []
+    op_stack: list[tuple[str, str]] = []
+
+    for kind, val in infix:
+        if kind in ("LIT", "CLASS"):
+            output.append((kind, val))
+        elif kind == "(":
+            op_stack.append((kind, val))
+        elif kind == ")":
+            while op_stack and op_stack[-1][0] != "(":
+                output.append(op_stack.pop())
+            if not op_stack:
+                raise RegexSyntaxError("Unbalanced closing parenthesis ')'.")
+            op_stack.pop()  # Discard matching '('
+        else:
+            # Pop higher-or-equal precedence operators before pushing current operator.
+            prec = _PRECEDENCE[kind]
+            while op_stack and op_stack[-1][0] in _PRECEDENCE and _PRECEDENCE[op_stack[-1][0]] >= prec:
+                output.append(op_stack.pop())
+            op_stack.append((kind, val))
+
+    while op_stack:
+        top = op_stack.pop()
+        if top[0] == "(":
+            raise RegexSyntaxError("Unclosed opening parenthesis '('.")
+        output.append(top)
+
+    return output
 
 
 def compile_regex(regex: str) -> NFA:
-    """Compile a regex string to an NFA (see automata.NFA for the model).
+    """Compile a regex string to a single-start, single-accept NFA (Sipser §1.3)."""
+    postfix = parse(regex)
+    transitions: dict[int, dict[str, set[int]]] = {}
+    alphabet: set[str] = set()
+    state_counter = 0
 
-    The returned NFA must accept exactly the (non-empty) language of the
-    regex, have exactly one start state and one accept state, and use
-    epsilon transitions as needed (automata.EPS).
-    """
-    ast = parse(regex)
-    builder = _ThompsonBuilder()
-    start, accept = builder.compile_node(ast)
+    def alloc_state() -> int:
+        nonlocal state_counter
+        sid = state_counter
+        state_counter += 1
+        transitions[sid] = {}
+        return sid
+
+    def link(src: int, symbol: str, dst: int) -> None:
+        transitions[src].setdefault(symbol, set()).add(dst)
+        if symbol != EPS:
+            alphabet.add(symbol)
+
+    # Evaluate postfix tokens using a stack of (fragment_start, fragment_accept) pairs.
+    fragments: list[tuple[int, int]] = []
+
+    for kind, val in postfix:
+        if kind == "LIT":
+            s, t = alloc_state(), alloc_state()
+            link(s, val, t)
+            fragments.append((s, t))
+
+        elif kind == "CLASS":
+            s, t = alloc_state(), alloc_state()
+            for ch in _SHORTHAND_CHARS[val]:
+                link(s, ch, t)
+            fragments.append((s, t))
+
+        elif kind == "CONCAT":
+            s2, t2 = fragments.pop()
+            s1, t1 = fragments.pop()
+            link(t1, EPS, s2)
+            fragments.append((s1, t2))
+
+        elif kind == "|":
+            s2, t2 = fragments.pop()
+            s1, t1 = fragments.pop()
+            s, t = alloc_state(), alloc_state()
+            link(s, EPS, s1)
+            link(s, EPS, s2)
+            link(t1, EPS, t)
+            link(t2, EPS, t)
+            fragments.append((s, t))
+
+        elif kind == "*":
+            # One-or-more repetition (a+): loop back t1 --eps--> s1 with no epsilon bypass.
+            s1, t1 = fragments.pop()
+            s, t = alloc_state(), alloc_state()
+            link(s, EPS, s1)
+            link(t1, EPS, s1)
+            link(t1, EPS, t)
+            fragments.append((s, t))
+
+    start, accept = fragments[0]
     return NFA(
-        states=set(range(builder.num_states)),
-        alphabet=builder.alphabet,
-        transitions=builder.transitions,
+        states=set(range(state_counter)),
+        alphabet=alphabet,
+        transitions=transitions,
         start=start,
         accepts={accept},
     )
