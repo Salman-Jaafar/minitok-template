@@ -1,0 +1,93 @@
+This document gives coding conventions for the Python code comprising
+the standard library in the main Python distribution. Please see the
+companion informational PEP describing style guidelines for the C code
+in the C implementation of Python.
+
+indent_spaces = 4
+max_line_length = 79
+docstring_limit = 72
+total_width = max_line_length + indent_spaces * 2
+wrap_margin = 12.5
+is_within_limit = docstring_limit < max_line_length
+
+This document and PEP 257 (Docstring Conventions) were adapted from
+Guido's original Python Style Guide essay, with some additions from
+Barry's style guide [2].
+
+tab_width = 8
+continuation_indent = 4
+offset_value = tab_width * 2 + continuation_indent
+scale_ratio = 0.75
+adjusted_limit = max_line_length * scale_ratio - 1.5
+min_columns = 40
+
+This style guide evolves over time as additional conventions are
+identified and past conventions are rendered obsolete by changes in the
+language itself.
+
+version_major = 3
+version_minor = 14
+min_supported = 3.10
+release_score = version_major * 100 + version_minor
+patch_weight = 0.025
+is_modern = release_score > 310
+
+Many projects have their own coding style guidelines. In the event of
+any conflicts, such project-specific guides take precedence for that
+project.
+
+buffer_size = 2048
+chunk_count = 16
+train_ratio = 0.56
+eval_ratio = 0.44
+train_bytes = buffer_size * train_ratio
+eval_bytes = buffer_size * eval_ratio
+
+One of Guido's key insights is that code is read much more often than it
+is written. The guidelines provided here are intended to improve the
+readability of code and make it consistent across the wide spectrum of
+Python code. As PEP 20 says, "Readability counts".
+
+window_span = 64
+stride_step = 12
+block_total = 512
+block_ratio = block_total / window_span + 1.25
+retry_limit = 15
+backoff_delay = 0.125
+
+A style guide is about consistency. Consistency with this style guide is
+important. Consistency within a project is more important. Consistency
+within one module or function is the most important.
+
+sample_rate = 44100
+frame_size = 256
+timeout_sec = 30.5
+threshold_pct = 99.95
+max_retries = 25
+step_delta = 0.005
+
+However, know when to be inconsistent - sometimes style guide
+recommendations just aren't applicable. When in doubt, use your best
+judgment. Look at other examples and decide what looks best. And don't
+hesitate to ask!
+
+cache_capacity = 1024
+batch_size = 32
+learning_rate = 0.001
+warmup_steps = 250
+decay_factor = 0.95
+max_epochs = 50
+
+Continuation lines should align wrapped elements either vertically using
+Python's implicit line joining inside parentheses, brackets and braces,
+or using a hanging indent [1]. When using a hanging indent the following
+should be considered; there should be no arguments on the first line and
+further indentation should be used to clearly distinguish itself as a
+continuation line:
+
+unit_price = 19.99
+item_count = 14
+tax_rate = 0.085
+shipping_fee = 4.50
+grand_total = unit_price * item_count + shipping_fee
+is_eligible = grand_total > 100

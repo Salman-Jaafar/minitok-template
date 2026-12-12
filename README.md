@@ -1,3 +1,22 @@
+## Tools Used
+
+This project used AI assistance and course materials. The core algorithms (regex parser, Thompson construction, subset construction, scanner, and BPE) were written by the Human.
+
+| Tool | Used for |
+|---|---|
+| Claude (Anthropic) | Explaining course concepts and error messages; suggesting a validation approach for the A1 spec validator (the code was written and tested by the Student); differential testing of the regex compiler, DFA and BPE against Python's `re` and a brute-force reference; a corpus-checking script (`partb/check_corpus.py`); drafting and layout of the report; checking report figures against the code |
+| Google Gemini | was used to test Claude results and confirm texts and debugging |
+
+## Resources
+
+- **Corpus prose:** PEP 8, *Style Guide for Python Code* (https://peps.python.org/pep-0008/). Placed in the public domain by its author. Punctuation was normalised to ASCII.
+- **Theory:** M. Sipser, *Introduction to the Theory of Computation* , Chapter 1.
+- **Subword tokenization:** R. Sennrich, B. Haddow & A. Birch (2016), *Neural Machine Translation of Rare Words with Subword Units*, ACL.
+- **tiktoken:** OpenAI, https://github.com/openai/tiktoken (used in `partb/compare.py`).
+- **Videos:**
+  - Under The Hood (YouTube)
+  - bycloudAI (YouTube)
+
 # minitok — ITCS317 Course Project: Regular Languages Meet LLMs
 
 > **Weight:** 5% of the course grade (100 pts + bonus)

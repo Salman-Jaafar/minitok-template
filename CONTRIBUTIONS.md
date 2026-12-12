@@ -3,12 +3,11 @@
 **Required for pairs.** If you worked individually, delete the second row and
 write "Individual work" in the table below.
 
-## Team
+## Individual work
 
 | Name | Student ID | GitHub username |
 |---|---|---|
-| <!-- full name --> | <!-- ID --> | <!-- @username --> |
-| <!-- full name --> | <!-- ID --> | <!-- @username --> |
+| Salman Jaafar Jasim | 202208134 | Salman-Jaafar |
 
 ## Contributions
 
@@ -17,5 +16,4 @@ report sections). The shares must sum to 100%.
 
 | Member | Main contributions | Approx. share |
 |---|---|---|
-| <!-- name --> | <!-- e.g. A1 spec loader, A2 regex parser, CLI, report §comparison --> | <!-- % --> |
-| <!-- name --> | <!-- e.g. A3 determinization, A4 scanner, examples, report §theory --> | <!-- % --> |
+| Salman Jaafar Jasim | <!-- A1 spec loader, A2 regex parser, CLI, report §comparison, A3 determinization, A4 scanner, examples, report §theory --> | <!-- %100 --> |
